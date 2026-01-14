@@ -4,32 +4,39 @@
 """
 Twitter Data Engine - Configuration
 ===================================
+Production API Integration - Phase 3
 """
 
 # Twitter API Credentials
-RAPIDAPI_KEY = "YOUR_TWITTER_API_KEY_HERE"
+RAPIDAPI_KEY = "YOUR_API_KEY_HERE"
 
-# Twitter API Endpoints
+# Twitter API Endpoints (twitter241)
 API_ENDPOINTS = {
     "host": "twitter241.p.rapidapi.com",
-    "search_url": "https://twitter241.p.rapidapi.com/search-v3"
+    "user_profile_url": "https://twitter241.p.rapidapi.com/user",
+    "user_tweets_url": "https://twitter241.p.rapidapi.com/user-tweets",
+    "followers_url": "https://twitter241.p.rapidapi.com/followers",
+    "tweet_detail_url": "https://twitter241.p.rapidapi.com/tweet-v2"
 }
 
-# Search Keywords
+# Demo User for Dashboard
+DEMO_USER = {
+    'username': 'vedantbuilds',
+    'twitter_url': 'https://x.com/vedantbuilds'
+}
+
+# Search Keywords (for viral discovery mode)
 TWITTER_KEYWORDS = ['SaaS', 'MRR', 'VC Investment']
 
 # Search Parameters
 SEARCH_PARAMS = {
-    'min_likes': 200,
-    'filter_replies': True,
-    'filter_links': True,
-    'only_text': True,
+    'count': 20,  # Number of tweets to fetch
     'lang': 'en'
 }
 
 # Virality Settings
 VIRALITY_SETTINGS = {
-    'min_followers': 10000,
-    'max_followers': 20000,
-    'min_viral_score': 5.0
+    'min_followers': 1000,
+    'max_followers': 100000,
+    'min_viral_score': 2.0
 }
