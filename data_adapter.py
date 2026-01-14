@@ -38,51 +38,83 @@ def load_latest_file(pattern):
         return {}
 
 
-def load_twitter_data():
-    """Load Twitter data for vedantbuilds."""
-    filename = 'data/twitter_user_vedant.json'
-    
-    if not os.path.exists(filename):
-        return {}
-    
-    try:
-        with open(filename, 'r', encoding='utf-8') as f:
-            return json.load(f)
-    except Exception as e:
-        print(f"Error loading {filename}: {e}")
-        return {}
-
-
-def load_linkedin_data():
-    """Load LinkedIn data for vedantswami."""
-    filename = 'data/linkedin_user_vedant.json'
-    
-    if not os.path.exists(filename):
-        return {}
-    
-    try:
-        with open(filename, 'r', encoding='utf-8') as f:
-            return json.load(f)
-    except Exception as e:
-        print(f"Error loading {filename}: {e}")
-        return {}
-
-
-def calculate_grade(engagement):
+def load_twitter_data(username='vedant'):
     """
-    Calculate Helixar Grade based on engagement.
+    Load Twitter data for the specified user.
     
     Args:
-        engagement (int): Total engagement (likes + retweets/comments)
+        username (str): Twitter username (default: 'vedant')
+    
+    Returns:
+        dict: Twitter data or empty dict if file doesn't exist
+    """
+    filename = f'data/twitter_user_{username}.json'
+    
+    if not os.path.exists(filename):
+        return {}
+    
+    try:
+        with open(filename, 'r', encoding='utf-8') as f:
+            return json.load(f)
+    except Exception as e:
+        print(f"Error loading {filename}: {e}")
+        return {}
+
+
+def load_linkedin_data(username='vedant'):
+    """
+    Load LinkedIn data for the specified user.
+    
+    Args:
+        username (str): LinkedIn username/identifier (default: 'vedant')
+    
+    Returns:
+        dict: LinkedIn data or empty dict if file doesn't exist
+    """
+    filename = f'data/linkedin_user_{username}.json'
+    
+    if not os.path.exists(filename):
+        return {}
+    
+    try:
+        with open(filename, 'r', encoding='utf-8') as f:
+            return json.load(f)
+    except Exception as e:
+        print(f"Error loading {filename}: {e}")
+        return {}
+
+
+def calculate_virality_score(engagement):
+    """
+    Calculate Virality Score on a 0-100 scale based on engagement.
+    
+    Args:
+        engagement (int): Total engagement (likes + retweets/comments + shares)
+    
+    Returns:
+        int: Virality score from 0 to 100
+    """
+    # Formula: min(100, (Engagement / 100) * 10)
+    # This gives 1 point per 10 engagements, capped at 100
+    score = min(100, int((engagement / 100) * 10))
+    return score
+
+
+def calculate_grade(virality_score):
+    """
+    Calculate Helixar Grade based on virality score.
+    
+    Args:
+        virality_score (int): Virality score (0-100)
     
     Returns:
         str: Grade (S, A, B, or C)
     """
-    if engagement > 1000:
+    if virality_score > 80:
         return 'S'
-    elif engagement > 500:
+    elif virality_score > 50:
         return 'A'
-    elif engagement > 100:
+    elif virality_score > 20:
         return 'B'
     else:
         return 'C'
@@ -180,60 +212,104 @@ def process_pulse_data(twitter_data, linkedin_data):
 
 def process_feed(twitter_data, linkedin_data):
     """
-    Process posts into strategy feed format.
+    Process posts into strategy feed format with virality scores.
     
     Args:
         twitter_data (dict): Twitter viral JSON
         linkedin_data (dict): LinkedIn viral JSON
     
     Returns:
-        list: Recent feed with grade assignments
+        list: Recent feed with virality scores and grade assignments
     """
     feed_items = []
     
     # Process Twitter posts
     if twitter_data.get('posts'):
-        for post in twitter_data['posts'][:10]:  # Take up to 10 posts
-            engagement = post.get('likes', 0) + post.get('retweets', 0)
-            impressions = post.get('likes', 0) * 10  # Estimate
+        for post in twitter_data['posts']:  # Take all posts
+            likes = post.get('likes', 0)
+            retweets = post.get('retweets', 0)
+            replies = post.get('replies', 0)
+            
+            # Calculate engagement and virality score
+            engagement = likes + retweets + replies
+            virality_score = calculate_virality_score(engagement)
+            grade = calculate_grade(virality_score)
             
             feed_items.append({
                 'platform': 'twitter',
-                'content': post.get('text', 'No content')[:150],
+                'content': post.get('text', 'No content')[:200],
                 'date': 'Recently',
-                'impressions': impressions,
-                'grade': calculate_grade(engagement)
+                'likes': likes,
+                'comments': replies,
+                'shares': retweets,
+                'engagement': engagement,
+                'virality_score': virality_score,
+                'impressions': post.get('views', 0) if post.get('views') else likes * 10,  # Use views if available
+                'grade': grade
             })
     
     # Process LinkedIn posts
     if linkedin_data.get('posts'):
-        for post in linkedin_data['posts'][:10]:  # Take up to 10 posts
-            engagement = post.get('likes', 0) + post.get('replies', 0)
-            impressions = post.get('likes', 0) * 8  # Estimate
+        for post in linkedin_data['posts']:  # Take all posts
+            # LinkedIn fresh-linkedin-scraper-api stores metrics in 'activity' field
+            activity = post.get('activity', {})
+            
+            # Extract metrics from activity field (new API structure)
+            likes = (activity.get('num_likes', 0) or
+                    post.get('totalReactionCount', 0) or  # Fallback
+                    post.get('num_likes', 0) or post.get('likes', 0))
+            
+            comments = (activity.get('num_comments', 0) or
+                       post.get('commentsCount', 0) or  # Fallback
+                       post.get('num_comments', 0) or post.get('replies', 0))
+            
+            shares = (activity.get('num_shares', 0) or
+                     post.get('repostsCount', 0) or  # Fallback
+                     post.get('num_shares', 0) or post.get('reposts', 0))
+            
+            # Calculate engagement and virality score
+            engagement = likes + comments + shares
+            virality_score = calculate_virality_score(engagement)
+            grade = calculate_grade(virality_score)
             
             feed_items.append({
                 'platform': 'linkedin',
-                'content': post.get('text', 'No content')[:150],
+                'content': post.get('text', post.get('content', 'No content'))[:200],
                 'date': 'Recently',
-                'impressions': impressions,
-                'grade': calculate_grade(engagement)
+                'likes': likes,
+                'comments': comments,
+                'shares': shares,
+                'engagement': engagement,
+                'virality_score': virality_score,
+                'impressions': likes * 8,  # Estimate impressions
+                'grade': grade
             })
     
-    # Sort by impressions, take top 10
-    feed_items.sort(key=lambda x: x['impressions'], reverse=True)
-    return feed_items[:10]
+    # Sort by virality score (highest first), return top 20
+    feed_items.sort(key=lambda x: x['virality_score'], reverse=True)
+    return feed_items[:20]
 
 
-def get_dashboard_data():
+def get_dashboard_data(twitter_user=None, linkedin_user=None):
     """
     Load real data from Twitter and LinkedIn user engines.
+    
+    Args:
+        twitter_user (str): Twitter username to load data for (default: 'vedantbuilds')
+        linkedin_user (str): LinkedIn username/identifier to load data for (default: 'vedantswami')
     
     Returns:
         dict: Dashboard data structure {user, pulse_data, recent_feed, metrics}
     """
+    # Default to vedant's data if not specified
+    if twitter_user is None:
+        twitter_user = 'vedantbuilds'
+    if linkedin_user is None:
+        linkedin_user = 'vedantswami'
+    
     # Load latest data files
-    twitter_data = load_twitter_data()
-    linkedin_data = load_linkedin_data()
+    twitter_data = load_twitter_data(twitter_user)
+    linkedin_data = load_linkedin_data(linkedin_user)
     
     # User Stats
     total_audience = 0
