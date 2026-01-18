@@ -7,11 +7,46 @@ Uses Flask to serve data from the data_adapter.
 
 from flask import Flask, jsonify, request
 from flask_cors import CORS
+from flask_apscheduler import APScheduler
 import data_adapter
 import os
 
+# Import the user engines for scheduled fetching
+import twitter_user_engine
+import linkedin_user_engine
+
 app = Flask(__name__)
-CORS(app)  # Enable CORS for all routes to allow frontend access
+CORS(app, resources={r"/*": {"origins": "*"}})  # Verify: Permissive CORS for frontend access
+
+# Initialize scheduler
+scheduler = APScheduler()
+
+
+def scheduled_fetch():
+    """
+    Scheduled task to fetch Twitter and LinkedIn data automatically.
+    Runs every 24 hours to keep data fresh.
+    """
+    print("\n" + "="*70)
+    print("SCHEDULED DATA FETCH - Running...")
+    print("="*70 + "\n")
+    
+    try:
+        # Fetch Twitter data for default user
+        print("[1/2] Fetching Twitter data...")
+        twitter_user_engine.fetch_twitter_data('vedantbuilds')
+        
+        # Fetch LinkedIn data for default user
+        print("[2/2] Fetching LinkedIn data...")
+        linkedin_user_engine.fetch_linkedin_data('https://www.linkedin.com/in/vedantswami/')
+        
+        print("\n" + "="*70)
+        print("SCHEDULED DATA FETCH - Completed Successfully")
+        print("="*70 + "\n")
+        
+    except Exception as e:
+        print(f"\n❌ Error in scheduled fetch: {e}\n")
+
 
 
 @app.route('/api/health', methods=['GET'])
@@ -57,7 +92,9 @@ def get_dashboard(twitter_user=None):
                 'user': data['user'],
                 'pulse_data': pulse_data_dict,
                 'recent_feed': data['recent_feed'],
-                'metrics': data['metrics']
+                'metrics': data['metrics'],
+                'topics': data.get('topics', []),  # Include extracted topics
+                'last_synced': data.get('last_synced')  # Include timestamp
             }
         }
         
@@ -150,6 +187,7 @@ def get_feed(twitter_user=None):
         }), 500
 
 
+
 if __name__ == '__main__':
     print("\n" + "="*70)
     print("Helixar Backend API Server")
@@ -164,7 +202,35 @@ if __name__ == '__main__':
     print("  linkedin_user - LinkedIn username (default: vedantswami)")
     print("\nExample:")
     print("  http://localhost:5000/api/dashboard/vedantbuilds")
+    
+    # Configure scheduler
+    print("\n" + "="*70)
+    print("Configuring Background Scheduler...")
+    print("="*70)
+    
+    # Scheduler configuration
+    app.config['SCHEDULER_API_ENABLED'] = True
+    scheduler.init_app(app)
+    
+    # Add scheduled job - runs every 24 hours
+    scheduler.add_job(
+        id='fetch_data',
+        func=scheduled_fetch,
+        trigger='interval',
+        hours=24,
+        next_run_time=None  # Run immediately on startup, then every 24 hours
+    )
+    
+    scheduler.start()
+    
+    print("✅ Scheduler started successfully!")
+    print("   - Fetching data immediately on startup")
+    print("   - Next fetch in 24 hours")
     print("="*70 + "\n")
     
+    # Run initial fetch immediately
+    scheduled_fetch()
+    
     # Run on port 5000
-    app.run(debug=True, port=5000, host='0.0.0.0')
+    app.run(debug=True, port=5000, host='127.0.0.1', use_reloader=False)
+

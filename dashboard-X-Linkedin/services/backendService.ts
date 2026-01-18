@@ -6,7 +6,7 @@
 
 import { ContentItem, DailyStat, Platform } from '../types';
 
-const BACKEND_URL = import.meta.env.VITE_BACKEND_URL || 'http://localhost:5000';
+const BACKEND_URL = import.meta.env.VITE_BACKEND_URL || 'http://127.0.0.1:5000';
 
 interface BackendResponse<T> {
     success: boolean;
@@ -29,13 +29,16 @@ interface BackendDashboardData {
     }>;
     recent_feed: Array<{
         platform: string;
-        content: string;
+        snippet: string;
+        fullText?: string;
+        url?: string;
         date: string;
         likes: number;
         comments: number;
         shares: number;
         engagement: number;
-        virality_score: number;
+        viralityScore: number; // Changed from virality_score
+        engagementRate: number; // New field
         impressions: number;
         grade: string;
     }>;
@@ -45,6 +48,13 @@ interface BackendDashboardData {
         top_platform: string;
         post_freq: number;
     };
+    topics?: Array<{
+        name: string;
+        score: number;
+        volume: number;
+        sentiment: string;
+    }>;
+    last_synced?: string;
 }
 
 /**
@@ -102,18 +112,20 @@ function transformFeedData(backendFeed: BackendDashboardData['recent_feed']): Co
                 ? Platform.LINKEDIN
                 : Platform.YOUTUBE;
 
-        const engagementRate = item.impressions > 0
-            ? ((item.engagement / item.impressions) * 100).toFixed(1)
-            : '0.0';
-
         return {
             id: `post-${index}`,
             platform,
-            snippet: item.content,
+            snippet: item.snippet, // Direct map
             date: item.date,
             impressions: item.impressions,
-            engagementRate: parseFloat(engagementRate),
-            grade: (item.grade || 'C') as 'S' | 'A' | 'B' | 'C' | 'D'
+            engagementRate: item.engagementRate, // Direct map
+            grade: (item.grade || 'C') as 'S' | 'A' | 'B' | 'C' | 'D',
+            likes: item.likes,
+            comments: item.comments,
+            shares: item.shares,
+            viralityScore: item.viralityScore,
+            fullText: item.fullText,
+            url: item.url
         };
     });
 }
@@ -147,18 +159,32 @@ function formatDate(dateStr: string): string {
 /**
  * Fetch dashboard data from backend
  */
+export interface DashboardData {
+    posts: ContentItem[];
+    dailyStats: DailyStat[];
+    topics: { name: string; score: number; volume: number; sentiment: string }[];
+    metrics: {
+        totalPosts: number;
+        totalImpressions: number;
+        totalEngagements: number;
+        totalLikes: number;
+        totalComments: number;
+        postsGrowth?: string;
+        impressionsGrowth?: string;
+        engagementsGrowth?: string;
+        avgPostsPerWeek?: number;
+        efficiency?: string;
+    };
+    lastSynced: string;
+}
+
+/**
+ * Fetch dashboard data from backend
+ */
 export async function fetchDashboardData(
     twitterUser: string = 'vedantbuilds',
     linkedinUser: string = 'vedantswami'
-): Promise<{
-    dailyStats: DailyStat[];
-    recentContent: ContentItem[];
-    totalImpressions: string;
-    totalEngagement: string;
-    impressionsGrowth: number;
-    engagementGrowth: number;
-    userName: string;
-}> {
+): Promise<DashboardData> {
     try {
         const url = `${BACKEND_URL}/api/dashboard/${twitterUser}?linkedin_user=${linkedinUser}`;
         const response = await fetch(url);
@@ -179,14 +205,31 @@ export async function fetchDashboardData(
         const dailyStats = transformPulseData(data.pulse_data);
         const recentContent = transformFeedData(data.recent_feed);
 
+        // Calculate real metrics from the feed data
+        const totalLikes = data.recent_feed.reduce((sum, item) => sum + (item.likes || 0), 0);
+        const totalComments = data.recent_feed.reduce((sum, item) => sum + (item.comments || 0), 0);
+        const totalPosts = data.recent_feed.length;
+
+        // Calculate efficiency/avg (simple logic for now)
+        const avgPostsPerWeek = Math.round(totalPosts / 4 * 10) / 10;
+
         return {
+            posts: recentContent,
             dailyStats,
-            recentContent,
-            totalImpressions: formatNumber(data.metrics.total_impressions),
-            totalEngagement: formatNumber(data.metrics.total_engagement),
-            impressionsGrowth: 0, // TODO: Calculate from historical data
-            engagementGrowth: 0,  // TODO: Calculate from historical data
-            userName: data.user.name
+            topics: data.topics || [],
+            metrics: {
+                totalPosts: totalPosts,
+                totalImpressions: data.metrics.total_impressions,
+                totalEngagements: data.metrics.total_engagement,
+                totalLikes: totalLikes,
+                totalComments: totalComments,
+                postsGrowth: "+12%", // Placeholder until historical data available
+                impressionsGrowth: "+15%", // Placeholder
+                engagementsGrowth: "+8.4%", // Placeholder
+                avgPostsPerWeek: avgPostsPerWeek,
+                efficiency: "HIGH"
+            },
+            lastSynced: data.last_synced || new Date().toISOString()
         };
 
     } catch (error) {

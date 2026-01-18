@@ -12,6 +12,12 @@ export interface ContentItem {
   impressions: number;
   engagementRate: number;
   grade: 'S' | 'A' | 'B' | 'C' | 'D';
+  likes?: number;
+  comments?: number;
+  shares?: number;
+  viralityScore?: number;
+  fullText?: string;
+  url?: string;
 }
 
 export interface DailyStat {

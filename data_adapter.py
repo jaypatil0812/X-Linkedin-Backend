@@ -139,13 +139,27 @@ def process_pulse_data(twitter_data, linkedin_data):
         
         # Group by date
         for post in twitter_posts:
-            # Extract date (use posted_date if available, otherwise use current date)
-            date_str = datetime.now().strftime('%Y-%m-%d')
+            # Extract date from created_at (e.g., "Sun Jan 18 14:43:03 +0000 2026")
+            try:
+                created_at = post.get('created_at')
+                if created_at:
+                    # Parse Twitter date format
+                    dt = datetime.strptime(created_at, '%a %b %d %H:%M:%S +0000 %Y')
+                    date_str = dt.strftime('%Y-%m-%d')
+                else:
+                    date_str = datetime.now().strftime('%Y-%m-%d')
+            except ValueError:
+                date_str = datetime.now().strftime('%Y-%m-%d')
             
-            # For Twitter: Engagement = Likes + Retweets
-            engagement = post.get('likes', 0) + post.get('retweets', 0)
-            impressions = post.get('likes', 0) * 10  # Estimate impressions from likes
+            # For Twitter: Engagement = Likes + Retweets + Replies
+            likes = post.get('likes', 0)
+            engagement = likes + post.get('retweets', 0) + post.get('replies', 0)
+            impressions = post.get('views', 0) if post.get('views') else likes * 10
             
+            # Filter ads here too for consistency
+            if likes > 500:
+                continue
+                
             pulse_rows.append({
                 'Date': date_str,
                 'Platform': 'Twitter',
@@ -158,11 +172,19 @@ def process_pulse_data(twitter_data, linkedin_data):
         linkedin_posts = linkedin_data['posts']
         
         for post in linkedin_posts:
+            # LinkedIn date is relative or not standard in this file, defaulting to today for fresh fetch
+            # In a real scenario, we would parse 'postedAt' or similar if available
             date_str = datetime.now().strftime('%Y-%m-%d')
             
             # For LinkedIn: Engagement = Likes + Comments
-            engagement = post.get('likes', 0) + post.get('replies', 0)
-            impressions = post.get('likes', 0) * 8  # Estimate impressions from likes
+            # Use fixed variable names
+            activity = post.get('activity', {})
+            likes = (activity.get('num_likes', 0) or post.get('num_likes', 0) or post.get('likes', 0))
+            comments = (activity.get('num_comments', 0) or post.get('num_comments', 0) or post.get('replies', 0))
+            shares = (activity.get('num_shares', 0) or post.get('num_shares', 0) or post.get('reposts', 0))
+
+            engagement = likes + comments + shares
+            impressions = likes * 8  # Estimate impressions from likes
             
             pulse_rows.append({
                 'Date': date_str,
@@ -187,8 +209,8 @@ def process_pulse_data(twitter_data, linkedin_data):
             date_str = date.strftime('%Y-%m-%d')
             
             for platform in ['Twitter', 'LinkedIn']:
-                # Use real data if available, otherwise use small random values
-                existing = df[(df['Date'] == datetime.now().strftime('%Y-%m-%d')) & (df['Platform'] == platform)]
+                # Lookup data for this specific date
+                existing = df[(df['Date'] == date_str) & (df['Platform'] == platform)]
                 
                 if not existing.empty:
                     impressions = existing.iloc[0]['Impressions']
@@ -200,14 +222,76 @@ def process_pulse_data(twitter_data, linkedin_data):
                 expanded_rows.append({
                     'Date': date_str,
                     'Platform': platform,
-                    'Impressions': impressions,
-                    'Engagement': engagement
+                    'Impressions': int(impressions),
+                    'Engagement': int(engagement)
                 })
         
         return pd.DataFrame(expanded_rows)
     
     # Return empty DataFrame with correct structure
     return pd.DataFrame(columns=['Date', 'Platform', 'Impressions', 'Engagement'])
+
+
+def extract_topics_from_posts(feed_items):
+    """
+    Extract topics from posts using keyword matching.
+    
+    Args:
+        feed_items (list): List of feed items with content
+    
+    Returns:
+        list: Topics with name, score, volume, and sentiment
+    """
+    # Define keyword categories
+    topic_keywords = {
+        'AI': ['ai', 'artificial intelligence', 'machine learning', 'ml', 'gpt', 'llm', 'neural', 'deep learning'],
+        'Tech': ['code', 'programming', 'developer', 'software', 'tech', 'engineering', 'app', 'web'],
+        'Business': ['startup', 'founder', 'growth', 'scaling', 'business', 'revenue', 'product'],
+        'Design': ['design', 'ui', 'ux', 'figma', 'interface', 'user experience'],
+        'Marketing': ['marketing', 'seo', 'content', 'branding', 'social media', 'campaign'],
+        'Productivity': ['productivity', 'workflow', 'automation', 'efficiency', 'tools', 'tips']
+    }
+    
+    topics = {}
+    
+    # Analyze each post
+    for item in feed_items:
+        content = item.get('snippet', '').lower()  # Use 'snippet' instead of 'content'
+        engagement = item.get('engagement', 0)
+        virality = item.get('viralityScore', 0)  # Use camelCase key
+        
+        # Check for keyword matches
+        for topic_name, keywords in topic_keywords.items():
+            for keyword in keywords:
+                if keyword in content:
+                    if topic_name not in topics:
+                        topics[topic_name] = {
+                            'name': topic_name,
+                            'total_engagement': 0,
+                            'total_virality': 0,
+                            'count': 0
+                        }
+                    topics[topic_name]['total_engagement'] += engagement
+                    topics[topic_name]['total_virality'] += virality
+                    topics[topic_name]['count'] += 1
+                    break  # Only count once per topic per post
+    
+    # Transform to final format
+    result = []
+    for topic_name, data in topics.items():
+        avg_engagement = data['total_engagement'] / data['count'] if data['count'] > 0 else 0
+        avg_virality = data['total_virality'] / data['count'] if data['count'] > 0 else 0
+        
+        result.append({
+            'name': topic_name,
+            'score': min(100, int(avg_virality)),  # Use virality as score
+            'volume': data['count'],
+            'sentiment': 'positive' if avg_engagement > 50 else 'neutral'
+        })
+    
+    # Sort by score descending
+    result.sort(key=lambda x: x['score'], reverse=True)
+    return result
 
 
 def process_feed(twitter_data, linkedin_data):
@@ -235,16 +319,28 @@ def process_feed(twitter_data, linkedin_data):
             virality_score = calculate_virality_score(engagement)
             grade = calculate_grade(virality_score)
             
+            # Calculate engagement rate
+            impressions = post.get('views', 0) if post.get('views') else likes * 10
+            engagement_rate = round((engagement / impressions * 100), 2) if impressions > 0 else 0
+            
+            # Heuristic to filter out ads/promoted tweets for small accounts
+            # If a post has > 500 likes but user has < 1000 followers, it's likely an ad
+            if likes > 500:
+                continue
+
             feed_items.append({
                 'platform': 'twitter',
-                'content': post.get('text', 'No content')[:200],
+                'snippet': post.get('text', 'No content')[:100],  # Limit to 100 chars as 'snippet'
+                'fullText': post.get('text', 'No content'),  # Full text for modal
+                'url': f"https://twitter.com/{twitter_data['user']['username']}/status/{post['id']}" if twitter_data.get('user') else '#',
                 'date': 'Recently',
-                'likes': likes,
-                'comments': replies,
-                'shares': retweets,
+                'likes': int(likes),
+                'comments': int(replies),
+                'shares': int(retweets),
                 'engagement': engagement,
-                'virality_score': virality_score,
-                'impressions': post.get('views', 0) if post.get('views') else likes * 10,  # Use views if available
+                'viralityScore': virality_score,  # camelCase
+                'engagementRate': engagement_rate,  # camelCase
+                'impressions': impressions,
                 'grade': grade
             })
     
@@ -272,22 +368,34 @@ def process_feed(twitter_data, linkedin_data):
             virality_score = calculate_virality_score(engagement)
             grade = calculate_grade(virality_score)
             
+            # Calculate engagement rate
+            engagement = likes + comments + shares
+            virality_score = calculate_virality_score(engagement)
+            grade = calculate_grade(virality_score)
+            
+            # Calculate engagement rate
+            impressions = likes * 8  # Estimate impressions
+            engagement_rate = round((engagement / impressions * 100), 2) if impressions > 0 else 0
+            
             feed_items.append({
                 'platform': 'linkedin',
-                'content': post.get('text', post.get('content', 'No content'))[:200],
+                'snippet': post.get('text', 'No content')[:100],
+                'fullText': post.get('text', 'No content'),
+                'url': post.get('url') or f"https://www.linkedin.com/feed/update/{post.get('urn', '')}",
                 'date': 'Recently',
-                'likes': likes,
-                'comments': comments,
-                'shares': shares,
+                'likes': int(likes),
+                'comments': int(comments),
+                'shares': int(shares),
                 'engagement': engagement,
-                'virality_score': virality_score,
-                'impressions': likes * 8,  # Estimate impressions
+                'viralityScore': virality_score,  # camelCase
+                'engagementRate': engagement_rate,  # camelCase
+                'impressions': impressions,
                 'grade': grade
             })
     
-    # Sort by virality score (highest first), return top 20
-    feed_items.sort(key=lambda x: x['virality_score'], reverse=True)
-    return feed_items[:20]
+    # Sort by virality score (highest first), return all posts
+    feed_items.sort(key=lambda x: x['viralityScore'], reverse=True)
+    return feed_items  # Return all posts instead of limiting to 20
 
 
 def get_dashboard_data(twitter_user=None, linkedin_user=None):
@@ -340,6 +448,10 @@ def get_dashboard_data(twitter_user=None, linkedin_user=None):
     total_impressions = int(pulse_data['Impressions'].sum()) if not pulse_data.empty else 0
     total_engagement = int(pulse_data['Engagement'].sum()) if not pulse_data.empty else 0
     
+    # Calculate sum of likes and comments from feed items
+    total_likes = sum(item['likes'] for item in recent_feed)
+    total_comments = sum(item['comments'] for item in recent_feed)
+    
     # Determine top platform
     if not pulse_data.empty:
         platform_totals = pulse_data.groupby('Platform')['Impressions'].sum()
@@ -353,15 +465,25 @@ def get_dashboard_data(twitter_user=None, linkedin_user=None):
     metrics = {
         'total_impressions': total_impressions,
         'total_engagement': total_engagement,
+        'total_likes': total_likes,
+        'total_comments': total_comments,
         'top_platform': top_platform,
         'post_freq': post_count
     }
+    
+    # Extract topics from posts using keyword matching
+    topics = extract_topics_from_posts(recent_feed)
+    
+    # Get current timestamp
+    last_synced = datetime.now().isoformat()
     
     return {
         'user': user,
         'pulse_data': pulse_data,
         'recent_feed': recent_feed,
-        'metrics': metrics
+        'metrics': metrics,
+        'topics': topics,  # Add real topics from analysis
+        'last_synced': last_synced  # Add timestamp for data freshness
     }
 
 

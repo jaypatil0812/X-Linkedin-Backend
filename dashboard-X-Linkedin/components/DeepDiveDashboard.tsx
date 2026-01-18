@@ -4,9 +4,8 @@ import AttentionChart from './AttentionChart';
 import RecentFeed from './RecentFeed';
 import StatCard from './StatCard';
 import TopicBubbles from './TopicBubbles';
-import { TOPICS } from '../constants';  // Keep TOPICS as mock for now
 import { analyzePerformance } from '../services/geminiService';
-import { fetchDashboardData } from '../services/backendService';
+import { fetchDashboardData, formatNumber } from '../services/backendService';
 import { DailyStat, ContentItem } from '../types';
 
 interface DeepDiveDashboardProps {
@@ -27,6 +26,7 @@ const DeepDiveDashboard: React.FC<DeepDiveDashboardProps> = ({ isDarkMode }) => 
   const [totalEngagement, setTotalEngagement] = useState('0');
   const [impressionsGrowth, setImpressionsGrowth] = useState(0);
   const [engagementGrowth, setEngagementGrowth] = useState(0);
+  const [topics, setTopics] = useState<any[]>([]);
 
   // Fetch data on mount
   useEffect(() => {
@@ -38,11 +38,19 @@ const DeepDiveDashboard: React.FC<DeepDiveDashboardProps> = ({ isDarkMode }) => 
         const data = await fetchDashboardData();
 
         setDailyStats(data.dailyStats);
-        setRecentContent(data.recentContent);
-        setTotalImpressions(data.totalImpressions);
-        setTotalEngagement(data.totalEngagement);
-        setImpressionsGrowth(data.impressionsGrowth);
-        setEngagementGrowth(data.engagementGrowth);
+        setRecentContent(data.posts); // Corrected: use data.posts
+
+        // Update metrics mapping
+        setTotalImpressions(formatNumber(data.metrics.totalImpressions));
+        setTotalEngagement(formatNumber(data.metrics.totalEngagements));
+
+        // Parse growth strings to numbers (removing % and +)
+        const impGrowth = parseFloat((data.metrics.impressionsGrowth || "0").replace(/[^0-9.-]/g, ''));
+        const engGrowth = parseFloat((data.metrics.engagementsGrowth || "0").replace(/[^0-9.-]/g, ''));
+
+        setImpressionsGrowth(impGrowth);
+        setEngagementGrowth(engGrowth);
+        setTopics(data.topics || []);
 
       } catch (err) {
         console.error('Failed to load dashboard data:', err);
@@ -115,13 +123,13 @@ const DeepDiveDashboard: React.FC<DeepDiveDashboardProps> = ({ isDarkMode }) => 
         <div className="grid grid-cols-1 lg:grid-cols-4 gap-4 h-full min-h-0">
           {/* Chart Area */}
           <div className="lg:col-span-3 bg-white dark:bg-slate-900 rounded-2xl border border-gray-200/60 dark:border-slate-800 shadow-sm p-1 flex flex-col h-full overflow-hidden transition-colors duration-300">
-            <AttentionChart data={DAILY_STATS} isDarkMode={isDarkMode} />
+            <AttentionChart data={dailyStats} isDarkMode={isDarkMode} />
           </div>
 
           {/* KPI Cards Stack */}
           <div className="lg:col-span-1 flex flex-col gap-4 h-full">
-            <StatCard title="Impressions" value="1.2M" growth={15} />
-            <StatCard title="Engagements" value="350K" growth={8} />
+            <StatCard title="Impressions" value={totalImpressions} growth={impressionsGrowth} />
+            <StatCard title="Engagements" value={totalEngagement} growth={engagementGrowth} />
           </div>
         </div>
 
@@ -129,12 +137,12 @@ const DeepDiveDashboard: React.FC<DeepDiveDashboardProps> = ({ isDarkMode }) => 
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 h-full min-h-0">
           {/* Feed - Takes up 2 columns */}
           <div className="lg:col-span-2 h-full min-h-0">
-            <RecentFeed items={RECENT_CONTENT} />
+            <RecentFeed items={recentContent} />
           </div>
 
           {/* Topics - Takes up 1 column */}
           <div className="lg:col-span-1 h-full min-h-0">
-            <TopicBubbles topics={TOPICS} />
+            <TopicBubbles topics={topics} />
           </div>
         </div>
       </div>
@@ -150,37 +158,24 @@ const DeepDiveDashboard: React.FC<DeepDiveDashboardProps> = ({ isDarkMode }) => 
               </div>
               <button
                 onClick={() => setShowInsightsModal(false)}
-                className="p-1 rounded-full hover:bg-gray-100 dark:hover:bg-slate-800 text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 transition-colors"
+                className="text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 transition-colors"
               >
                 <X size={20} />
               </button>
             </div>
 
-            <div className="p-6 overflow-y-auto custom-scrollbar">
-              {isAnalyzing ? (
-                <div className="flex flex-col items-center justify-center py-12 text-gray-400 dark:text-gray-500">
-                  <Loader2 size={40} className="animate-spin mb-4 text-indigo-500" />
-                  <p className="text-sm font-medium">Analyzing cross-platform performance patterns...</p>
+            <div className="flex-1 overflow-y-auto p-5 text-gray-700 dark:text-gray-300">
+              {aiInsights ? (
+                <div className="prose prose-sm dark:prose-invert max-w-none whitespace-pre-wrap">
+                  {aiInsights}
                 </div>
               ) : (
-                <div className="prose prose-indigo dark:prose-invert max-w-none">
-                  <div className="whitespace-pre-wrap text-gray-700 dark:text-gray-300 leading-relaxed text-sm">
-                    {aiInsights}
-                  </div>
+                <div className="flex flex-col items-center justify-center py-12">
+                  <Loader2 className="animate-spin text-indigo-500 mb-4" size={32} />
+                  <p className="text-sm text-gray-500 dark:text-gray-400">Analyzing your content performance...</p>
                 </div>
               )}
             </div>
-
-            {!isAnalyzing && (
-              <div className="p-4 bg-gray-50 dark:bg-slate-800/50 rounded-b-2xl border-t border-gray-100 dark:border-slate-800 flex justify-end">
-                <button
-                  onClick={() => setShowInsightsModal(false)}
-                  className="px-4 py-2 bg-white dark:bg-slate-800 border border-gray-300 dark:border-slate-600 rounded-lg text-sm font-medium text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-slate-700 transition-colors"
-                >
-                  Close Report
-                </button>
-              </div>
-            )}
           </div>
         </div>
       )}
